@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+
+# Editor
+.vscode/
+
+# Local runtime files
+data/*
+!data/.gitkeep

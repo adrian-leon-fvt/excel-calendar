@@ -1,0 +1,13 @@
+services:
+  excel-calendar:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: excel-calendar
+    ports:
+      - "8765:8765"
+    environment:
+      EXCEL_PATH: /app/data/test-calendar.xlsx
+    volumes:
+      - ${EXCEL_DATA_DIR:-./data}:/app/data:rw
+    restart: unless-stopped
