@@ -69,6 +69,27 @@ def describe_excel_path(path):
     return f"Workbook not found at {path}."
 
 
+def check_workbook_writable(path):
+    error = describe_excel_path(path)
+    if error:
+        return False, error
+
+    # Best-effort preflight: if this fails with PermissionError on mounted files,
+    # the workbook is commonly open/locked by another process on the host.
+    try:
+        with open(path, "r+b"):
+            pass
+    except PermissionError:
+        return (
+            False,
+            "Workbook appears locked or read-only. Close it in other applications and try again.",
+        )
+    except OSError as error:
+        return False, f"Workbook is not writable: {error}"
+
+    return True, None
+
+
 def load_workbook():
     workbook_path = get_excel_path()
     error = describe_excel_path(workbook_path)
@@ -442,7 +463,9 @@ def write_time_off_entries(sheet, name, code, set_dates, clear_dates=None):
     if error:
         raise FileNotFoundError(error)
 
-    wb = openpyxl.load_workbook(workbook_path)
+    # Keep external links disabled on write to avoid producing broken
+    # externalLink cached-value parts that trigger Excel recovery repair logs.
+    wb = openpyxl.load_workbook(workbook_path, keep_links=False)
     if sheet not in wb.sheetnames:
         raise ValueError(f"Worksheet '{sheet}' was not found")
 
@@ -474,7 +497,9 @@ def write_time_off_entries(sheet, name, code, set_dates, clear_dates=None):
     target_row = name_rows[0]
     clear_dates = clear_dates or []
     all_dates = list(set_dates) + list(clear_dates)
-    missing_dates = [date_text for date_text in all_dates if date_text not in date_to_col]
+    missing_dates = [
+        date_text for date_text in all_dates if date_text not in date_to_col
+    ]
     if missing_dates:
         missing_preview = ", ".join(missing_dates[:5])
         raise ValueError(
@@ -505,7 +530,9 @@ def index():
         <head>
             <meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1">
-            <title>Excel Calendar Export</title>
+            <title>Excel Calendar</title>
+            <link rel="icon" href="/static/favicon.ico" sizes="any">
+            <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
             <style>
                 body {{ font-family: sans-serif; margin: 2rem auto; max-width: 52rem; padding: 0 1rem; line-height: 1.5; }}
                 code {{ background: #f3f3f3; padding: 0.1rem 0.3rem; border-radius: 0.25rem; }}
@@ -547,7 +574,9 @@ def index():
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>Excel Calendar Export</title>
+        <title>Excel Calendar</title>
+        <link rel="icon" href="/static/favicon.ico" sizes="any">
+        <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
         <style>
             :root {{
                 --bg: #f2f5fb;
@@ -579,50 +608,30 @@ def index():
                 background: radial-gradient(circle at 15% 0%, var(--bg-2), var(--bg) 48%, var(--bg) 100%);
             }}
             .wrap {{
-                max-width: 1180px;
+                max-width: 1280px;
                 margin: 0 auto;
-                padding: 1.25rem 1rem;
-            }}
-            .head {{
-                background: var(--card);
-                border: 1px solid var(--line);
-                border-radius: 16px;
                 padding: 1.1rem;
-                margin-bottom: 1rem;
-                box-shadow: var(--shadow);
             }}
-            .head h1 {{
-                margin: 0 0 0.3rem;
+            .topbar {{
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                margin-bottom: 0.8rem;
+            }}
+            .topbar-left {{
+                display: flex;
+                align-items: center;
+                gap: 0.65rem;
+            }}
+            .topbar h1 {{
+                margin: 0;
                 font-size: 1.6rem;
                 letter-spacing: 0.01em;
             }}
-            .meta {{
-                color: var(--muted);
-                margin: 0.25rem 0;
-                font-size: 0.93rem;
-                word-break: break-word;
-            }}
-            .controls {{
-                display: flex;
-                gap: 0.5rem;
-                align-items: center;
-                flex-wrap: wrap;
-                margin-top: 0.95rem;
-            }}
-            .controls button {{
+            #themeToggle {{
                 border: 1px solid var(--line);
                 background: var(--card);
                 color: var(--text);
-                border-radius: 10px;
-                padding: 0.45rem 0.7rem;
-                cursor: pointer;
-                transition: border-color 0.15s ease, transform 0.15s ease;
-            }}
-            .controls button:hover {{
-                border-color: var(--accent);
-                transform: translateY(-1px);
-            }}
-            #themeToggle {{
                 width: 2.35rem;
                 height: 2.2rem;
                 padding: 0;
@@ -630,113 +639,32 @@ def index():
                 align-items: center;
                 justify-content: center;
                 border-radius: 999px;
+                cursor: pointer;
             }}
-            #themeToggle .theme-icon {{
-                font-size: 1rem;
-                line-height: 1;
-            }}
-            body[data-theme="light"] #themeToggle .theme-icon-moon {{
-                display: none;
-            }}
-            body[data-theme="dark"] #themeToggle .theme-icon-sun {{
-                display: none;
-            }}
-            .controls label {{
-                color: var(--muted);
-                font-size: 0.88rem;
-                display: inline-flex;
-                gap: 0.35rem;
-                align-items: center;
-            }}
-            .controls input[type="text"] {{
-                border: 1px solid var(--line);
-                background: var(--card);
-                color: var(--text);
-                border-radius: 10px;
-                padding: 0.35rem 0.55rem;
-                min-width: 180px;
-            }}
-            .controls input[list] {{
-                border: 1px solid var(--line);
-                background: var(--card);
-                color: var(--text);
-                border-radius: 10px;
-                padding: 0.35rem 0.55rem;
-                min-width: 190px;
-            }}
-            .persons-inline {{
-                color: var(--text);
-                gap: 0.25rem;
-                font-weight: 500;
-            }}
-            .persons-inline .bracket {{
-                color: var(--muted);
-                font-weight: 700;
-            }}
-            .persons-inline input[type="number"] {{
-                width: 4.8rem;
-                border: 1px solid var(--line);
-                background: var(--card);
-                color: var(--text);
-                border-radius: 8px;
-                padding: 0.28rem 0.5rem;
-                text-align: center;
-            }}
-            #monthLabel {{
-                font-weight: 700;
-                min-width: 12rem;
-            }}
-            .legend {{
-                display: flex;
-                gap: 0.4rem;
-                flex-wrap: wrap;
-            }}
-            .legend-item {{
-                border: 1px solid var(--line);
-                border-radius: 999px;
-                background: var(--card);
-                padding: 0.24rem 0.6rem;
-                display: inline-flex;
-                gap: 0.3rem;
-                align-items: center;
-                font-size: 0.78rem;
-                color: var(--muted);
-            }}
-            .legend-item input {{
-                margin: 0;
-            }}
-            .filter-chips {{
-                display: flex;
-                gap: 0.4rem;
-                flex-wrap: wrap;
-                margin-top: 0.5rem;
-            }}
-            .scheduler {{
-                margin-top: 0.9rem;
+            #themeToggle .theme-icon {{ font-size: 1rem; line-height: 1; }}
+            body[data-theme="light"] #themeToggle .theme-icon-moon {{ display: none; }}
+            body[data-theme="dark"] #themeToggle .theme-icon-sun {{ display: none; }}
+
+            .scheduler-panel {{
+                margin-bottom: 0.85rem;
                 border: 1px solid var(--line);
                 border-radius: 12px;
-                padding: 0.75rem;
+                background: var(--card);
+                box-shadow: var(--shadow);
+                overflow: hidden;
+            }}
+            .scheduler-panel > summary {{
+                cursor: pointer;
+                list-style: none;
+                padding: 0.7rem 0.9rem;
+                font-weight: 700;
                 background: var(--accent-soft);
             }}
-            .scheduler h2 {{
-                margin: 0 0 0.55rem;
-                font-size: 1rem;
-            }}
-            .scheduler-row {{
-                display: flex;
-                align-items: center;
-                gap: 0.55rem;
-                flex-wrap: wrap;
-            }}
-            .scheduler-row label {{
-                color: var(--muted);
-                font-size: 0.86rem;
-                display: inline-flex;
-                gap: 0.35rem;
-                align-items: center;
-            }}
-            .scheduler-row select,
-            .scheduler-row input[list] {{
+            .scheduler-panel > summary::-webkit-details-marker {{ display: none; }}
+            .scheduler {{ padding: 0.75rem; }}
+            .scheduler-row {{ display: flex; align-items: center; gap: 0.55rem; flex-wrap: wrap; }}
+            .scheduler-row label {{ color: var(--muted); font-size: 0.86rem; display: inline-flex; gap: 0.35rem; align-items: center; }}
+            .scheduler-row select, .scheduler-row input[list] {{
                 border: 1px solid var(--line);
                 background: var(--card);
                 color: var(--text);
@@ -753,11 +681,7 @@ def index():
                 color: var(--text);
                 font-size: 0.84rem;
             }}
-            .scheduler-toggle {{
-                color: var(--text);
-                font-weight: 600;
-                gap: 0.38rem;
-            }}
+            .scheduler-toggle {{ color: var(--text); font-weight: 600; gap: 0.38rem; }}
             #writeBtn {{
                 border: 1px solid var(--accent);
                 background: var(--accent);
@@ -767,85 +691,143 @@ def index():
                 font-weight: 700;
                 cursor: pointer;
             }}
-            #writeBtn:disabled {{
-                opacity: 0.55;
-                cursor: not-allowed;
+            #writeBtn:disabled {{ opacity: 0.55; cursor: not-allowed; }}
+            #writeStatus {{ font-size: 0.83rem; color: var(--muted); }}
+            #writeStatus.ok {{ color: #137a37; font-weight: 700; }}
+            #writeStatus.error {{ color: #b31d2d; font-weight: 700; }}
+
+            .layout {{
+                display: block;
             }}
-            #writeStatus {{
-                font-size: 0.83rem;
+            .sidebar {{
+                position: fixed;
+                left: 0;
+                top: 0;
+                bottom: 0;
+                width: 300px;
+                z-index: 500;
+                background: var(--card);
+                border-right: 1px solid var(--line);
+                border-radius: 0;
+                box-shadow: 6px 0 32px rgba(16, 34, 62, 0.18);
+                padding: 0.85rem 0.9rem 2rem;
+                display: flex;
+                flex-direction: column;
+                gap: 0.75rem;
+                overflow-y: auto;
+                transform: translateX(-100%);
+                transition: transform 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+            }}
+            .sidebar.open {{
+                transform: translateX(0);
+            }}
+            .sidebar-backdrop {{
+                position: fixed;
+                inset: 0;
+                background: rgba(14, 24, 38, 0.42);
+                z-index: 499;
+                display: none;
+                cursor: pointer;
+            }}
+            .sidebar-backdrop.open {{ display: block; }}
+            .sidebar-close {{
+                align-self: flex-end;
+                border: 1px solid var(--line);
+                background: transparent;
+                color: var(--text);
+                border-radius: 8px;
+                padding: 0.25rem 0.5rem;
+                cursor: pointer;
+                font-size: 1rem;
+                line-height: 1;
+                flex-shrink: 0;
+            }}
+            .sidebar-close:hover {{ background: var(--accent-soft); }}
+            .sidebar-toggle {{
+                border: 1px solid var(--line);
+                background: var(--card);
+                color: var(--text);
+                width: 2.35rem;
+                height: 2.2rem;
+                padding: 0;
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                border-radius: 10px;
+                cursor: pointer;
+                font-size: 1.2rem;
+                line-height: 1;
+            }}
+            .sidebar-toggle:hover {{ background: var(--accent-soft); }}
+            .sidebar-block {{
+                display: grid;
+                gap: 0.55rem;
+            }}
+            .meta {{ color: var(--muted); margin: 0; font-size: 0.9rem; word-break: break-word; }}
+            .month-label {{ font-weight: 700; }}
+
+            .seg-nav {{
+                display: inline-flex;
+                border: 1px solid var(--line);
+                border-radius: 12px;
+                overflow: hidden;
+                width: fit-content;
+            }}
+            .seg-nav button {{
+                border: 0;
+                border-right: 1px solid var(--line);
+                background: var(--card);
+                color: var(--text);
+                padding: 0.45rem 0.75rem;
+                cursor: pointer;
+                font-weight: 600;
+            }}
+            .seg-nav button:last-child {{ border-right: 0; }}
+            .seg-nav button:hover {{ background: var(--accent-soft); }}
+
+            .filters {{ display: grid; gap: 0.45rem; }}
+            .filters label {{ color: var(--muted); font-size: 0.86rem; display: flex; flex-direction: column; gap: 0.2rem; }}
+            .filters input[list], .filters input[type="number"] {{
+                border: 1px solid var(--line);
+                background: var(--card);
+                color: var(--text);
+                border-radius: 8px;
+                padding: 0.35rem 0.5rem;
+            }}
+            .legend {{ display: flex; gap: 0.35rem; flex-wrap: wrap; }}
+            .legend-item {{
+                border: 1px solid var(--line);
+                border-radius: 999px;
+                background: var(--card);
+                padding: 0.24rem 0.52rem;
+                display: inline-flex;
+                gap: 0.28rem;
+                align-items: center;
+                font-size: 0.76rem;
                 color: var(--muted);
             }}
-            #writeStatus.ok {{
-                color: #137a37;
-                font-weight: 700;
+            .legend-item input {{ margin: 0; }}
+            .filter-chips {{ display: flex; gap: 0.35rem; flex-wrap: wrap; }}
+            .chip {{ background: var(--accent-soft); color: var(--text); border-radius: 999px; font-size: 0.73rem; padding: 0.2rem 0.52rem; }}
+
+            .calendar-area {{
+                display: block;
             }}
-            #writeStatus.error {{
-                color: #b31d2d;
-                font-weight: 700;
-            }}
-            body[data-theme="dark"] #writeStatus.ok {{
-                color: #66e296;
-            }}
-            body[data-theme="dark"] #writeStatus.error {{
-                color: #ff9eaa;
-            }}
-            .chip {{
-                background: var(--accent-soft);
-                color: var(--text);
-                border-radius: 999px;
-                font-size: 0.75rem;
-                padding: 0.2rem 0.55rem;
+            .calendar-shell {{
+                border: 1px solid var(--line);
+                border-radius: 14px;
+                background: color-mix(in srgb, var(--card) 88%, var(--bg) 12%);
+                box-shadow: var(--shadow);
+                padding: 0.45rem;
+                overflow: hidden;
             }}
             .grid {{
                 display: grid;
                 grid-template-columns: repeat(7, minmax(0, 1fr));
                 gap: 0.45rem;
-                min-width: 760px;
             }}
-            .calendar-scroll {{
-                overflow: auto;
-                max-height: 72vh;
-                padding-bottom: 0.25rem;
-                border: 1px solid var(--line);
-                border-radius: 14px;
-                background: color-mix(in srgb, var(--card) 88%, var(--bg) 12%);
-                box-shadow: var(--shadow);
-            }}
-            .dow, .cell {{
-                background: var(--card);
-                border: 1px solid var(--line);
-                border-radius: 10px;
-            }}
-            .dow {{
-                text-align: center;
-                padding: 0.45rem;
-                font-size: 0.82rem;
-                color: var(--muted);
-            .day-modal {{
-                position: fixed;
-                inset: 0;
-                background: rgba(14, 24, 38, 0.55);
-                display: none;
-                align-items: center;
-                justify-content: center;
-                padding: 1rem;
-                z-index: 1000;
-            }}
-            .day-modal.open {{
-                display: flex;
-            }}
-            .day-modal-card {{
-                background: var(--card);
-                border: 1px solid var(--line);
-                border-radius: 12px;
-                width: min(680px, 96vw);
-                max-height: 82vh;
-                display: flex;
-                flex-direction: column;
-                overflow: hidden;
-            }}
-                font-weight: 600;
-            }}
+            .dow, .cell {{ background: var(--card); border: 1px solid var(--line); border-radius: 10px; }}
+            .dow {{ text-align: center; padding: 0.45rem; font-size: 0.82rem; color: var(--muted); font-weight: 600; }}
             .cell {{
                 min-height: var(--cell-min-height);
                 padding: 0.45rem;
@@ -855,33 +837,41 @@ def index():
                 overflow: hidden;
                 cursor: pointer;
             }}
-            .cell.out {{
-                opacity: 0.5;
-            }}
-            .cell.today {{
-                border-color: var(--accent);
-                box-shadow: 0 0 0 2px var(--accent-soft) inset;
-            }}
-            .cell.focus-week {{
-                box-shadow: 0 0 0 2px #c9ddff inset;
-            }}
-            .day {{
-                font-weight: 600;
-                font-size: 0.9rem;
-            }}
-            .topline {{
+            .cell.out {{ opacity: 0.5; }}
+            .cell.today {{ border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft) inset; }}
+            .cell.focus-week {{ box-shadow: 0 0 0 2px #c9ddff inset; }}
+            .day {{ font-weight: 600; font-size: 0.9rem; }}
+            .topline {{ display: flex; justify-content: space-between; align-items: baseline; gap: 0.4rem; }}
+            .week {{ font-size: 0.7rem; color: var(--muted); background: #eef3f9; border-radius: 999px; padding: 0.05rem 0.4rem; }}
+
+            .side-week-nav {{
+                position: fixed;
+                right: 0.75rem;
+                top: 50%;
+                transform: translateY(-50%);
+                z-index: 200;
                 display: flex;
-                justify-content: space-between;
-                align-items: baseline;
-                gap: 0.4rem;
+                flex-direction: column;
+                border: 1px solid var(--line);
+                border-radius: 12px;
+                overflow: hidden;
+                box-shadow: var(--shadow);
+                background: var(--card);
             }}
-            .week {{
-                font-size: 0.7rem;
-                color: var(--muted);
-                background: #eef3f9;
-                border-radius: 999px;
-                padding: 0.05rem 0.4rem;
+            .side-week-nav button {{
+                border: 0;
+                border-bottom: 1px solid var(--line);
+                background: var(--card);
+                color: var(--text);
+                padding: 0.55rem 0.6rem;
+                min-width: 52px;
+                font-weight: 700;
+                cursor: pointer;
+                font-size: 0.8rem;
             }}
+            .side-week-nav button:last-child {{ border-bottom: 0; }}
+            .side-week-nav button:hover {{ background: var(--accent-soft); }}
+
             .badge {{
                 display: block;
                 border-radius: 999px;
@@ -905,72 +895,124 @@ def index():
             body[data-theme="dark"] .badge.T {{ background: #1d4457; color: #aee8ff; }}
             body[data-theme="dark"] .badge.E {{ background: #3b3157; color: #d8c9ff; }}
             body[data-theme="dark"] .badge.P {{ background: #1e4a31; color: #bdeecd; }}
-            .badge.pending {{
-                border: 1px dashed rgba(0, 0, 0, 0.24);
-                box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.45);
-            }}
-            .badge.pending-clear {{
-                background: #f1f3f6;
-                color: #5e6773;
-                border: 1px dashed #7f8b9a;
-            }}
-            body[data-theme="dark"] .badge.pending-clear {{
-                background: #273240;
-                color: #d0d9e5;
-                border-color: #92a3ba;
-            }}
-            .more {{
-                font-size: 0.72rem;
-                color: var(--muted);
-                margin-top: auto;
-            }}
-            }}
-            .day-modal-head {{
-                display: flex;
+            .badge.pending {{ border: 1px dashed rgba(0, 0, 0, 0.24); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.45); }}
+            .badge.pending-clear {{ background: #f1f3f6; color: #5e6773; border: 1px dashed #7f8b9a; }}
+            body[data-theme="dark"] .badge.pending-clear {{ background: #273240; color: #d0d9e5; border-color: #92a3ba; }}
+            .more {{ font-size: 0.72rem; color: var(--muted); margin-top: auto; }}
+
+            .day-modal {{
+                position: fixed;
+                inset: 0;
+                background: rgba(14, 24, 38, 0.55);
+                display: none;
                 align-items: center;
-                justify-content: space-between;
-                gap: 0.6rem;
-                padding: 0.8rem 1rem;
-                border-bottom: 1px solid var(--line);
+                justify-content: center;
+                padding: 1rem;
+                z-index: 1000;
             }}
-            .day-modal-head h3 {{
-                margin: 0;
-                font-size: 1rem;
+            .day-modal.open {{ display: flex; }}
+            .day-modal-card {{
+                background: var(--card);
+                border: 1px solid var(--line);
+                border-radius: 12px;
+                width: min(680px, 96vw);
+                max-height: 82vh;
+                display: flex;
+                flex-direction: column;
+                overflow: hidden;
             }}
-            .day-modal-close {{
+            .day-modal-head {{ display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; padding: 0.8rem 1rem; border-bottom: 1px solid var(--line); }}
+            .day-modal-head h3 {{ margin: 0; font-size: 1rem; }}
+            .day-modal-close {{ border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 8px; padding: 0.35rem 0.55rem; cursor: pointer; }}
+            .day-modal-body {{ padding: 0.8rem 1rem; overflow: auto; }}
+            .day-event {{ border: 1px solid var(--line); border-radius: 10px; padding: 0.55rem 0.65rem; margin-bottom: 0.5rem; background: #fafcff; }}
+            .day-event:last-child {{ margin-bottom: 0; }}
+            .day-event .line1 {{ display: flex; gap: 0.45rem; align-items: center; flex-wrap: wrap; margin-bottom: 0.2rem; }}
+            .day-event .line2 {{ font-size: 0.82rem; color: var(--muted); }}
+
+            @media (max-width: 1080px) {{
+                .side-week-nav {{
+                    position: static;
+                    transform: none;
+                    flex-direction: row;
+                    width: fit-content;
+                    margin-top: 0.5rem;
+                }}
+                .side-week-nav button {{ border-bottom: 0; border-right: 1px solid var(--line); }}
+                .side-week-nav button:last-child {{ border-right: 0; }}
+            }}
+            .refresh-btn {{
+                width: 100%;
                 border: 1px solid var(--line);
                 background: var(--card);
                 color: var(--text);
-                border-radius: 8px;
-                padding: 0.35rem 0.55rem;
-                cursor: pointer;
-            }}
-            .day-modal-body {{
-                padding: 0.8rem 1rem;
-                overflow: auto;
-            }}
-            .day-event {{
-                border: 1px solid var(--line);
                 border-radius: 10px;
-                padding: 0.55rem 0.65rem;
-                margin-bottom: 0.5rem;
-                background: #fafcff;
+                padding: 0.45rem 0.9rem;
+                font-weight: 600;
+                cursor: pointer;
+                text-align: center;
             }}
-            .day-event:last-child {{
-                margin-bottom: 0;
-            }}
-            .day-event .line1 {{
-                display: flex;
-                gap: 0.45rem;
-                align-items: center;
-                flex-wrap: wrap;
-                margin-bottom: 0.2rem;
-            }}
-            .day-event .line2 {{
-                font-size: 0.82rem;
-                color: var(--muted);
-            }}
+            .refresh-btn:hover {{ background: var(--accent-soft); }}
+
             @media (max-width: 760px) {{
+                .wrap {{ padding: 0.75rem; }}
+                .topbar {{ margin-bottom: 0.55rem; }}
+                .topbar h1 {{ font-size: 1.3rem; }}
+                .scheduler-panel {{
+                    border: 0;
+                    box-shadow: none;
+                    background: transparent;
+                    overflow: visible;
+                    margin-bottom: 0.65rem;
+                }}
+                .scheduler-panel > summary {{
+                    border: 1px solid var(--line);
+                    border-radius: 12px;
+                    background: var(--card);
+                    box-shadow: var(--shadow);
+                    padding: 0.58rem 0.7rem;
+                    margin-bottom: 0.45rem;
+                    font-size: 0.94rem;
+                }}
+                .scheduler {{
+                    border: 1px solid var(--line);
+                    border-radius: 12px;
+                    background: var(--card);
+                    box-shadow: var(--shadow);
+                    padding: 0.6rem;
+                }}
+                .scheduler-row {{ gap: 0.4rem; }}
+                .scheduler-row label {{
+                    font-size: 0.8rem;
+                    width: 100%;
+                }}
+                .scheduler-row select, .scheduler-row input[list], .schedule-role {{
+                    width: 100%;
+                    min-width: 0;
+                }}
+                .schedule-role {{
+                    font-size: 0.8rem;
+                    padding: 0.32rem 0.48rem;
+                }}
+                .scheduler-toggle {{ width: 100%; }}
+                #writeBtn {{
+                    width: 100%;
+                    padding: 0.5rem 0.75rem;
+                }}
+                #writeStatus {{
+                    display: block;
+                    width: 100%;
+                    font-size: 0.78rem;
+                }}
+                .layout {{ padding: 0; }}
+                .meta {{ font-size: 0.82rem; }}
+                .month-label {{ font-size: 0.92rem; }}
+                .filters {{ gap: 0.35rem; }}
+                .filters label {{ font-size: 0.8rem; }}
+                .filters input[list], .filters input[type="number"] {{ padding: 0.3rem 0.45rem; }}
+                .legend {{ gap: 0.28rem; }}
+                .legend-item {{ font-size: 0.72rem; padding: 0.2rem 0.45rem; }}
+                .chip {{ font-size: 0.7rem; }}
                 .cell {{ min-height: 92px; }}
                 .badge {{ font-size: 0.68rem; }}
             }}
@@ -978,45 +1020,22 @@ def index():
     </head>
     <body>
         <div class="wrap">
-            <section class="head">
-                <h1>Excel Calendar</h1>
-                <p class="meta">Workbook: <strong>{data['workbook_path']}</strong></p>
-                <p class="meta">Sheets loaded: <strong>{', '.join(data['sheet_names'])}</strong></p>
-                <p class="meta">Detected {data['date_count']} dates and {data['event_count']} events. Feed: <a id="feedLink" href="/calendar.ics">/calendar.ics</a></p>
-                <div class="controls">
-                    <button id="prevBtn" type="button">Previous</button>
-                    <button id="todayBtn" type="button">Today</button>
-                    <button id="nextBtn" type="button">Next</button>
-                    <button id="refreshBtn" type="button">Refresh</button>
-                    <button id="themeToggle" type="button" aria-label="Switch theme" title="Switch theme">
-                        <span class="theme-icon theme-icon-sun" aria-hidden="true">&#9728;</span>
-                        <span class="theme-icon theme-icon-moon" aria-hidden="true">&#9790;</span>
-                    </button>
-                    <label for="sheetFilter">Sheet
-                        <input id="sheetFilter" list="sheetOptions" placeholder="All" autocomplete="off">
-                    </label>
-                    <label for="personFilter">Person
-                        <input id="personFilter" list="personOptions" placeholder="All people" autocomplete="off">
-                    </label>
-                    <label for="positionFilter">Position
-                        <input id="positionFilter" list="positionOptions" placeholder="All positions" autocomplete="off">
-                    </label>
-                    <label class="persons-inline" for="personsPerDayInput">
-                        <span class="bracket">[</span>
-                        <input id="personsPerDayInput" type="number" min="1" max="100" step="1" value="3">
-                        <span class="bracket">]</span>
-                        <span>persons per day</span>
-                    </label>
-                    <span id="monthLabel"></span>
-                </div>
-                <datalist id="sheetOptions"></datalist>
-                <datalist id="personOptions"></datalist>
-                <datalist id="positionOptions"></datalist>
-                <div class="legend" id="legend"></div>
-                <div class="filter-chips" id="filterChips"></div>
+            <div id="sidebarBackdrop" class="sidebar-backdrop" aria-hidden="true"></div>
 
+            <header class="topbar">
+                <div class="topbar-left">
+                    <button id="sidebarToggle" class="sidebar-toggle" type="button" aria-expanded="false" aria-controls="appSidebar" title="Open sidebar">&#9776;</button>
+                    <h1>Excel Calendar</h1>
+                </div>
+                <button id="themeToggle" type="button" aria-label="Switch theme" title="Switch theme">
+                    <span class="theme-icon theme-icon-sun" aria-hidden="true">&#9728;</span>
+                    <span class="theme-icon theme-icon-moon" aria-hidden="true">&#9790;</span>
+                </button>
+            </header>
+
+            <details class="scheduler-panel" open>
+                <summary>Schedule time off</summary>
                 <section class="scheduler">
-                    <h2>Schedule time off</h2>
                     <div class="scheduler-row">
                         <label for="scheduleType">Type
                             <select id="scheduleType"></select>
@@ -1034,12 +1053,61 @@ def index():
                     </div>
                     <datalist id="scheduleNameOptions"></datalist>
                 </section>
-            </section>
+            </details>
 
-            <section class="calendar-scroll">
-                <div class="grid" id="dowRow"></div>
-                <div class="grid" id="monthGrid"></div>
-            </section>
+            <div class="layout">
+                <aside class="sidebar" id="appSidebar" aria-label="Filters and navigation">
+                    <button id="sidebarClose" class="sidebar-close" type="button" aria-label="Close sidebar" title="Close sidebar">&#10005;</button>
+                    <div class="sidebar-block sidebar-meta">
+                        <p class="meta">Workbook: <strong>{data['workbook_path']}</strong></p>
+                        <p class="meta">Sheets loaded: <strong>{', '.join(data['sheet_names'])}</strong></p>
+                        <p class="meta">Detected {data['date_count']} dates and {data['event_count']} events. Feed: <a id="feedLink" href="/calendar.ics">/calendar.ics</a></p>
+                        <div class="month-label" id="monthLabel"></div>
+                    </div>
+
+                    <div class="sidebar-block sidebar-controls">
+                        <button id="refreshBtn" type="button" class="refresh-btn">Read file again</button>
+                    </div>
+
+                    <datalist id="sheetOptions"></datalist>
+                    <datalist id="personOptions"></datalist>
+                    <datalist id="positionOptions"></datalist>
+
+                    <div class="sidebar-block sidebar-filters">
+                        <div class="filters">
+                            <label for="sheetFilter">Sheet
+                                <input id="sheetFilter" list="sheetOptions" placeholder="All" autocomplete="off">
+                            </label>
+                            <label for="personFilter">Person
+                                <input id="personFilter" list="personOptions" placeholder="All people" autocomplete="off">
+                            </label>
+                            <label for="positionFilter">Position
+                                <input id="positionFilter" list="positionOptions" placeholder="All positions" autocomplete="off">
+                            </label>
+                            <label for="personsPerDayInput">Persons per day
+                                <input id="personsPerDayInput" type="number" min="1" max="100" step="1" value="3">
+                            </label>
+                        </div>
+                        <div class="legend" id="legend"></div>
+                        <div class="filter-chips" id="filterChips"></div>
+                    </div>
+                </aside>
+
+                <section class="calendar-area">
+                    <section class="calendar-shell">
+                        <div class="grid" id="dowRow"></div>
+                        <div class="grid" id="monthGrid"></div>
+                    </section>
+
+                    <div class="side-week-nav" role="group" aria-label="Month and week navigation">
+                        <button id="prevMonthBtn" type="button">Prev</button>
+                        <button id="upBtn" type="button">Up</button>
+                        <button id="todaySideBtn" type="button">Today</button>
+                        <button id="downBtn" type="button">Down</button>
+                        <button id="nextMonthBtn" type="button">Next</button>
+                    </div>
+                </section>
+            </div>
 
             <div class="day-modal" id="dayModal" aria-hidden="true">
                 <div class="day-modal-card" role="dialog" aria-modal="true" aria-labelledby="dayModalTitle">
@@ -1059,6 +1127,8 @@ def index():
             const dowRow = document.getElementById('dowRow');
             const grid = document.getElementById('monthGrid');
             const monthLabel = document.getElementById('monthLabel');
+            const prevMonthBtn = document.getElementById('prevMonthBtn');
+            const nextMonthBtn = document.getElementById('nextMonthBtn');
             const sheetFilter = document.getElementById('sheetFilter');
             const personFilter = document.getElementById('personFilter');
             const positionFilter = document.getElementById('positionFilter');
@@ -1081,6 +1151,11 @@ def index():
             const paintMode = document.getElementById('paintMode');
             const writeBtn = document.getElementById('writeBtn');
             const writeStatus = document.getElementById('writeStatus');
+            const layout = document.querySelector('.layout');
+            const sidebar = document.getElementById('appSidebar');
+            const sidebarToggle = document.getElementById('sidebarToggle');
+            const sidebarClose = document.getElementById('sidebarClose');
+            const sidebarBackdrop = document.getElementById('sidebarBackdrop');
             const validSheets = {json.dumps(data['sheet_names'])};
             const writeMeta = {write_meta_json};
             const peopleCatalog = {people_catalog_json};
@@ -1091,6 +1166,7 @@ def index():
             let personsPerDay = 3;
             let paintAnchorDate = null;
             let pendingEdits = new Map();
+            const sidebarStorageKey = 'calendarSidebarCollapsed';
 
             const sheetSet = new Set(validSheets);
             sheetOptions.innerHTML = validSheets.map((sheet) => `<option value="${{sheet}}"></option>`).join('');
@@ -1145,6 +1221,18 @@ def index():
                 }}
             }}
 
+            function setSidebarCollapsed(collapsed, persist = false) {{
+                const isOpen = !Boolean(collapsed);
+                sidebar.classList.toggle('open', isOpen);
+                sidebarBackdrop.classList.toggle('open', isOpen);
+                sidebarBackdrop.setAttribute('aria-hidden', String(!isOpen));
+                sidebarToggle.setAttribute('aria-expanded', String(isOpen));
+                sidebarToggle.title = isOpen ? 'Close sidebar' : 'Open sidebar';
+                if (persist) {{
+                    localStorage.setItem(sidebarStorageKey, collapsed ? '1' : '0');
+                }}
+            }}
+
             setTheme(urlTheme || storedTheme || systemTheme);
 
             if (!urlTheme && !storedTheme && window.matchMedia) {{
@@ -1168,6 +1256,8 @@ def index():
                     toggle.checked = selected.has(toggle.value);
                 }});
             }}
+            const storedSidebar = localStorage.getItem(sidebarStorageKey) !== '0';
+            setSidebarCollapsed(storedSidebar);
 
             function normalizeComboboxValue(input, allowedValues) {{
                 const value = input.value.trim();
@@ -1249,7 +1339,7 @@ def index():
                 const cursor = new Date(minDate);
 
                 while (cursor <= maxDate) {{
-                    applyPaintToggle(candidate, cursor.toISOString().slice(0, 10));
+                    applyPaintToggle(candidate, toDateKey(cursor));
                     cursor.setDate(cursor.getDate() + 1);
                 }}
             }}
@@ -1267,6 +1357,13 @@ def index():
                 utcDate.setUTCDate(utcDate.getUTCDate() + 4 - day);
                 const yearStart = new Date(Date.UTC(utcDate.getUTCFullYear(), 0, 1));
                 return Math.ceil((((utcDate - yearStart) / 86400000) + 1) / 7);
+            }}
+
+            function toDateKey(date) {{
+                const year = String(date.getFullYear());
+                const month = String(date.getMonth() + 1).padStart(2, '0');
+                const day = String(date.getDate()).padStart(2, '0');
+                return `${{year}}-${{month}}-${{day}}`;
             }}
 
             function isoWeekKey(date) {{
@@ -1291,7 +1388,7 @@ def index():
                     let cursor = new Date(event.start + 'T00:00:00');
                     const endExclusive = new Date(event.end + 'T00:00:00');
                     while (cursor < endExclusive) {{
-                        const key = cursor.toISOString().slice(0, 10);
+                        const key = toDateKey(cursor);
                         const list = map.get(key) || [];
                         list.push(event);
                         map.set(key, list);
@@ -1427,6 +1524,8 @@ def index():
                 const year = viewDate.getFullYear();
                 const month = viewDate.getMonth();
                 monthLabel.textContent = viewDate.toLocaleString(undefined, {{ month: 'long', year: 'numeric' }});
+                prevMonthBtn.textContent = new Date(year, month - 1, 1).toLocaleString(undefined, {{ month: 'long' }});
+                nextMonthBtn.textContent = new Date(year, month + 1, 1).toLocaleString(undefined, {{ month: 'long' }});
                 const dayEventMap = buildDayEventMap(getFilteredEvents());
                 const maxVisibleBadges = visibleBadgeCount();
                 renderFilterChips();
@@ -1441,7 +1540,7 @@ def index():
                 for (let i = 0; i < 42; i += 1) {{
                     const cellDate = new Date(start);
                     cellDate.setDate(start.getDate() + i);
-                    const key = cellDate.toISOString().slice(0, 10);
+                    const key = toDateKey(cellDate);
                     const dayEvents = dayEventMap.get(key) || [];
 
                     const cell = document.createElement('div');
@@ -1534,21 +1633,14 @@ def index():
                 }}
             }}
 
-            document.getElementById('prevBtn').addEventListener('click', () => {{
+            document.getElementById('prevMonthBtn').addEventListener('click', () => {{
                 cursorDate = new Date(cursorDate.getFullYear(), cursorDate.getMonth() - 1, cursorDate.getDate());
                 viewDate = new Date(cursorDate.getFullYear(), cursorDate.getMonth(), 1);
                 render();
             }});
 
-            document.getElementById('nextBtn').addEventListener('click', () => {{
+            document.getElementById('nextMonthBtn').addEventListener('click', () => {{
                 cursorDate = new Date(cursorDate.getFullYear(), cursorDate.getMonth() + 1, cursorDate.getDate());
-                viewDate = new Date(cursorDate.getFullYear(), cursorDate.getMonth(), 1);
-                render();
-            }});
-
-            document.getElementById('todayBtn').addEventListener('click', () => {{
-                const today = new Date();
-                cursorDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
                 viewDate = new Date(cursorDate.getFullYear(), cursorDate.getMonth(), 1);
                 render();
             }});
@@ -1561,9 +1653,19 @@ def index():
                 setTheme(nextTheme, true);
                 render();
             }});
+            sidebarToggle.addEventListener('click', () => {{
+                const collapsed = sidebar.classList.contains('open');
+                setSidebarCollapsed(collapsed, true);
+            }});
+            sidebarClose.addEventListener('click', () => {{
+                setSidebarCollapsed(true, true);
+            }});
+            sidebarBackdrop.addEventListener('click', () => {{
+                setSidebarCollapsed(true, true);
+            }});
 
             window.addEventListener('wheel', (event) => {{
-                const insideCalendar = event.target && event.target.closest('.calendar-scroll');
+                const insideCalendar = event.target && event.target.closest('.calendar-shell');
                 if (!insideCalendar || event.ctrlKey) {{
                     return;
                 }}
@@ -1575,6 +1677,21 @@ def index():
                 event.preventDefault();
                 moveByWeeks(event.deltaY > 0 ? 1 : -1);
             }}, {{ passive: false }});
+
+            document.getElementById('upBtn').addEventListener('click', () => {{
+                moveByWeeks(-1);
+            }});
+
+            document.getElementById('downBtn').addEventListener('click', () => {{
+                moveByWeeks(1);
+            }});
+
+            document.getElementById('todaySideBtn').addEventListener('click', () => {{
+                const today = new Date();
+                cursorDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+                viewDate = new Date(cursorDate.getFullYear(), cursorDate.getMonth(), 1);
+                render();
+            }});
 
             sheetFilter.addEventListener('change', () => {{
                 updateScheduleRole();
@@ -1698,8 +1815,12 @@ def index():
             personsPerDayInput.addEventListener('change', render);
             personsPerDayInput.addEventListener('blur', render);
             window.addEventListener('keydown', (event) => {{
-                if (event.key === 'Escape' && dayModal.classList.contains('open')) {{
-                    closeDayModal();
+                if (event.key === 'Escape') {{
+                    if (dayModal.classList.contains('open')) {{
+                        closeDayModal();
+                    }} else if (sidebar.classList.contains('open')) {{
+                        setSidebarCollapsed(true, true);
+                    }}
                 }}
             }});
 
@@ -1775,7 +1896,9 @@ def write_time_off():
         date_text = str(value).strip()
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date_text):
             return (
-                jsonify({"ok": False, "error": f"Invalid clear date format: {date_text}"}),
+                jsonify(
+                    {"ok": False, "error": f"Invalid clear date format: {date_text}"}
+                ),
                 400,
             )
         cleaned_clear_dates.append(date_text)
@@ -1785,7 +1908,17 @@ def write_time_off():
 
     overlap = set(cleaned_dates) & set(cleaned_clear_dates)
     if overlap:
-        return jsonify({"ok": False, "error": "The same date cannot be both set and cleared."}), 400
+        return (
+            jsonify(
+                {"ok": False, "error": "The same date cannot be both set and cleared."}
+            ),
+            400,
+        )
+
+    workbook_path = get_excel_path()
+    writable, writable_error = check_workbook_writable(workbook_path)
+    if not writable:
+        return jsonify({"ok": False, "error": writable_error}), 409
 
     try:
         updated_count = write_time_off_entries(
